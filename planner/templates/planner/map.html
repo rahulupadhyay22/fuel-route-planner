@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fuel route planner</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin></script>
+<style>
+  body { margin: 0; height: 100dvh; display: flex; flex-direction: column; font: 15px/1.4 system-ui, sans-serif; color: #1c2430; }
+  form { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 10px 14px; }
+  input, button { font: inherit; padding: 6px 10px; border: 1px solid #8a94a3; border-radius: 4px; }
+  button { background: #14532d; border-color: #14532d; color: #fff; cursor: pointer; }
+  main { flex: 1; display: flex; min-height: 0; border-top: 1px solid #cfd5dd; }
+  #map { flex: 1; }
+  aside { width: 320px; overflow-y: auto; padding: 0 14px; box-sizing: border-box; }
+  li { margin-bottom: 10px; }
+  .pin { background: #14532d; color: #fff; border: 2px solid #fff; border-radius: 50%; text-align: center; font-weight: 600; line-height: 22px; }
+  @media (max-width: 700px) { main { flex-direction: column-reverse; } aside { width: auto; max-height: 40%; } }
+</style>
+</head>
+<body>
+<form>
+  <label>Start <input name="start" required maxlength="200" placeholder="New York, NY"></label>
+  <label>Finish <input name="finish" required maxlength="200" placeholder="Los Angeles, CA"></label>
+  <button>Plan route</button>
+</form>
+<main>
+  <aside><p id="summary" role="status">Enter a start and a finish in the USA.</p><ol id="stops"></ol></aside>
+  <div id="map"></div>
+</main>
+<script>
+const map = L.map("map").setView([39.5, -98.35], 4);
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 19, attribution: "&copy; OpenStreetMap contributors, routing by OSRM",
+}).addTo(map);
+
+const summary = document.getElementById("summary");
+const params = new URLSearchParams(location.search);
+const usd = n => "$" + n.toFixed(2);
+
+function popup(stop) {  // textContent, so station names can never inject HTML
+  const el = document.createElement("div");
+  el.style.whiteSpace = "pre-line";
+  el.textContent = describe(stop);
+  return el;
+}
+const describe = s => `${s.name}\n${s.city}, ${s.state}, mile ${Math.round(s.route_mile)}\n` +
+  `${s.gallons} gal at ${usd(s.price_per_gallon)} = ${usd(s.cost)}`;
+
+async function load() {
+  for (const name of ["start", "finish"]) document.forms[0][name].value = params.get(name) || "";
+  if (!params.get("start") || !params.get("finish")) return;
+  summary.textContent = "Planning route…";
+  const response = await fetch("{% url 'route' %}?" + params);
+  const plan = await response.json();
+  if (!response.ok) { summary.textContent = plan.error; return; }
+
+  summary.textContent = `${plan.distance_miles} miles, ${plan.total_gallons} gallons, ` +
+    `${usd(plan.total_fuel_cost)} total fuel cost, ${plan.fuel_stops.length} fuel stop(s)`;
+  const line = L.geoJSON(plan.route, {style: {color: "#1d4ed8", weight: 4}}).addTo(map);
+  for (const end of ["start", "finish"])
+    L.circleMarker([plan[end].latitude, plan[end].longitude], {radius: 7, color: "#b91c1c", fillOpacity: 1})
+      .addTo(map).bindTooltip(end === "start" ? "Start" : "Finish");
+  plan.fuel_stops.forEach((stop, i) => {
+    L.marker([stop.latitude, stop.longitude], {
+      title: stop.name, icon: L.divIcon({className: "pin", html: String(i + 1), iconSize: [26, 26]}),
+    }).addTo(map).bindPopup(popup(stop));
+    const item = document.createElement("li");
+    item.append(popup(stop));
+    document.getElementById("stops").append(item);
+  });
+  map.fitBounds(line.getBounds(), {padding: [30, 30]});
+}
+load().catch(() => { summary.textContent = "Could not load the route. Try again."; });
+</script>
+</body>
+</html>
